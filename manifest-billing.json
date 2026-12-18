@@ -1,0 +1,38 @@
+{
+  "id": "./billing.html",
+  "name": "BB Billing \u2014 BB Styro",
+  "short_name": "BB Billing",
+  "description": "Billing: orders, party details, loading and delivery",
+  "start_url": "./billing.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f2f4f7",
+  "theme_color": "#6d28d9",
+  "icons": [
+    {
+      "src": "icon-billing-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-billing-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-billing-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon-billing.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
