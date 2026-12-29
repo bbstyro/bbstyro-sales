@@ -2089,12 +2089,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   const APP_URL0 = (window.APP_CONFIG && window.APP_CONFIG.API_URL) || 'https://script.google.com/macros/s/AKfycbxdSNNSNu_e2cJFbIhPcKPpDgYAlTIJtmwNzP7lujfbj0-TPb_yAn1DG08P9wTQXXogLA/exec';
   const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');   // a Claude page cannot reach other sites
   const SITE = 'https://bbstyro.github.io/bbstyro-sales/converter.html';
-  const APP_EVERY = 60e3;                       // checks for changes every minute while this page is open
+  const APP_EVERY = 5e3;                        // a quick check every 5 seconds while this page is on screen (every 30 s when hidden);
+                                                // the orders are read again only when something changed in the sales app
   LS.app = 'bbs_conv_app_v3';
   let appState = Object.assign({ at: null, checkedAt: null, stamp: '', cancelled: [], done: {}, last: null, err: '', busy: false }, lsGet(LS.app, {}));
   appState.busy = false;
   const appOn = () => !!(settings.appKey && (settings.appUrl || APP_URL0));
-  const saveApp = () => lsSet(LS.app, { auto: appState.auto || {}, at: appState.at, checkedAt: appState.checkedAt, stamp: appState.stamp, cancelled: appState.cancelled, done: appState.done, last: appState.last });
+  const saveApp = () => lsSet(LS.app, { work: appState.work || '', day: appState.day || '', auto: appState.auto || {}, at: appState.at, checkedAt: appState.checkedAt, stamp: appState.stamp, cancelled: appState.cancelled, done: appState.done, last: appState.last });
   const appUnit = (u) => {
     u = String(u || '').toUpperCase().replace(/\s+/g, '');
     if (/^(BAGS?|BDLS?|BUNDLES?|B)$/.test(u)) return 'B';
@@ -2182,15 +2183,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (!manual) {
       if (orders.length && !isApp()) return;                     // an Excel is open: it stays until the sales app is loaded by hand
       if (lastExport) { appState.err = ''; renderApp(); return; }   // waiting for "Imported OK"
-      if (busyTyping()) { setTimeout(() => loadApp(false), 15e3); return; }
+      if (busyTyping()) return;                   // tried again at the next check
     } else if (lastExport && !(await ask(`The last download (${lastExport.name}) is still waiting for "Imported OK".\n\nIf it was imported into Tally, press Cancel, then press "Imported OK" first. Load the sales app's orders anyway?`))) return;
     appState.busy = true; renderApp();
     try {
-      const r = await fetch(settings.appUrl || APP_URL0, { method: 'POST', body: JSON.stringify({ action: 'converterFeed', key: settings.appKey }) });
+      const r = await fetch(settings.appUrl || APP_URL0, { method: 'POST', body: JSON.stringify({ action: 'converterFeed', key: settings.appKey, work: !manual && isApp() && orders.length ? appState.work || '' : '', day: appState.day || '' }) });
       const j = await r.json(); if (!j.ok) throw new Error(j.error || 'The sales app did not answer');
       appState.checkedAt = new Date().toISOString(); appState.err = '';
+      if (j.same) { appState.busy = false; renderApp(); return; }   // nothing changed since the last read
       const stamp = stampOf(j);
-      if (!manual && isApp() && stamp === appState.stamp) { appState.busy = false; saveApp(); renderApp(); return; }   // nothing changed
+      if (!manual && isApp() && stamp === appState.stamp) { appState.work = j.work || ''; appState.day = j.day || ''; appState.busy = false; saveApp(); renderApp(); return; }   // nothing changed
       const fresh = appOrders(j);
       const before = {}; (isApp() ? orders : []).forEach((o) => { before[o.key] = JSON.stringify(o.lines.map((l) => [l.sig, l.qty, l.rate, l.base]).concat([o.party, o.notes])); });
       const now = {}; fresh.forEach((o) => { now[o.key] = JSON.stringify(o.lines.map((l) => [l.sig, l.qty, l.rate, l.base]).concat([o.party, o.notes])); });
@@ -2206,7 +2208,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (o.app.approval === 'PENDING' && include[o.key] === undefined) { include[o.key] = false; appState.auto[o.key] = 1; }
         if (o.app.approval === 'APPROVED' && appState.auto[o.key]) { if (include[o.key] === false) delete include[o.key]; delete appState.auto[o.key]; }
       });
-      appState.cancelled = j.cancelled || []; appState.stamp = stamp; appState.at = j.at;
+      appState.cancelled = j.cancelled || []; appState.stamp = stamp; appState.at = j.at; appState.work = j.work || ''; appState.day = j.day || '';
       appState.busy = false; saveApp(); recompute();
     } catch (e) {
       appState.busy = false; appState.err = /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'No internet, or the sales app address is wrong (Settings → Sales app link).' : e.message;
@@ -2244,7 +2246,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ? ` · last change: ${[l.added.length ? `<b>${l.added.length} new</b> (${h(l.added.slice(0, 6).join(', '))}${l.added.length > 6 ? '…' : ''})` : '', l.changed.length ? `<b>${l.changed.length} updated</b> (${h(l.changed.slice(0, 6).join(', '))}${l.changed.length > 6 ? '…' : ''})` : '', l.left.length ? `<b>${l.left.length} left the list</b> (${h(l.left.slice(0, 6).join(', '))}${l.left.length > 6 ? '…' : ''}: dispatched or cancelled)` : ''].filter(Boolean).join(', ')}` : '';
     const status = appState.busy ? 'Loading from the sales app…'
       : appState.err ? `<span style="color:var(--red)">⚠ ${h(appState.err)}</span>`
-      : isApp() ? `Live from the sales app · ${orders.length} pending order(s) · checked ${h(when(appState.checkedAt))}${ch}${lastExport ? ' · <b>paused until you press “Imported OK”</b>' : ' · checks every minute'}`
+      : isApp() ? `Live from the sales app · ${orders.length} pending order(s) · checked ${h(when(appState.checkedAt))}${ch}${lastExport ? ' · <b>paused until you press “Imported OK”</b>' : ' · updates within a few seconds'}`
       : orders.length ? `The Excel <b>${h(fileName)}</b> is open. Press the button to work from the sales app instead.` : 'Press the button to load the pending orders.';
     const wait = isApp() ? orders.filter((o) => o.app && o.app.approval === 'PENDING').length : 0;
     const cx = (appState.cancelled || []).map((c) => Object.assign({ c }, cancelInfo(c))).filter((x) => !appState.done[x.key] && x.state !== 'none');
@@ -2266,8 +2268,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (e.key !== LS.settings || !e.newValue) return;
     try { const x = JSON.parse(e.newValue); if (x && x.appKey && x.appKey !== settings.appKey) { settings.appKey = x.appKey; lsSet(LS.settings, settings); appState.err = ''; renderApp(); if (isApp() || !orders.length) loadApp(false); } } catch (er) { /* ignore */ }
   });
-  setInterval(() => { if (appOn() && document.visibilityState === 'visible') loadApp(false); }, APP_EVERY);
-  const appSoon = () => { if (appOn() && isApp() && (!appState.checkedAt || Date.now() - new Date(appState.checkedAt).getTime() > 20e3)) loadApp(false); };
+  let appTick = 0;
+  setInterval(() => { appTick++; if (appOn() && (document.visibilityState === 'visible' || appTick % 6 === 0)) loadApp(false); }, APP_EVERY);
+  const appSoon = () => { if (appOn() && isApp() && (!appState.checkedAt || Date.now() - new Date(appState.checkedAt).getTime() > 3e3)) loadApp(false); };
   window.addEventListener('focus', appSoon); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') appSoon(); });
   // After the lists are refreshed: a name taken as "new" that now exists in Tally is switched to Tally's ledger/item.
   function reconcileNew() {
