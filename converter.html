@@ -2095,7 +2095,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   let appState = Object.assign({ at: null, checkedAt: null, stamp: '', cancelled: [], done: {}, last: null, err: '', busy: false }, lsGet(LS.app, {}));
   appState.busy = false;
   const appOn = () => !!(settings.appKey && (settings.appUrl || APP_URL0));
-  const saveApp = () => lsSet(LS.app, { work: appState.work || '', day: appState.day || '', auto: appState.auto || {}, at: appState.at, checkedAt: appState.checkedAt, stamp: appState.stamp, cancelled: appState.cancelled, done: appState.done, last: appState.last });
+  const saveApp = () => lsSet(LS.app, { waiting: appState.waiting || [], work: appState.work || '', day: appState.day || '', auto: appState.auto || {}, at: appState.at, checkedAt: appState.checkedAt, stamp: appState.stamp, cancelled: appState.cancelled, done: appState.done, last: appState.last });
   const appUnit = (u) => {
     u = String(u || '').toUpperCase().replace(/\s+/g, '');
     if (/^(BAGS?|BDLS?|BUNDLES?|B)$/.test(u)) return 'B';
@@ -2208,7 +2208,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (o.app.approval === 'PENDING' && include[o.key] === undefined) { include[o.key] = false; appState.auto[o.key] = 1; }
         if (o.app.approval === 'APPROVED' && appState.auto[o.key]) { if (include[o.key] === false) delete include[o.key]; delete appState.auto[o.key]; }
       });
-      appState.cancelled = j.cancelled || []; appState.stamp = stamp; appState.at = j.at; appState.work = j.work || ''; appState.day = j.day || '';
+      appState.cancelled = j.cancelled || []; appState.waiting = j.waiting || []; appState.stamp = stamp; appState.at = j.at; appState.work = j.work || ''; appState.day = j.day || '';
       appState.busy = false; saveApp(); recompute();
     } catch (e) {
       appState.busy = false; appState.err = /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'No internet, or the sales app address is wrong (Settings → Sales app link).' : e.message;
@@ -2243,17 +2243,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return;
     }
     const l = appState.last; const ch = l && (l.added.length || l.changed.length || l.left.length)
-      ? ` · last change: ${[l.added.length ? `<b>${l.added.length} new</b> (${h(l.added.slice(0, 6).join(', '))}${l.added.length > 6 ? '…' : ''})` : '', l.changed.length ? `<b>${l.changed.length} updated</b> (${h(l.changed.slice(0, 6).join(', '))}${l.changed.length > 6 ? '…' : ''})` : '', l.left.length ? `<b>${l.left.length} left the list</b> (${h(l.left.slice(0, 6).join(', '))}${l.left.length > 6 ? '…' : ''}: dispatched or cancelled)` : ''].filter(Boolean).join(', ')}` : '';
+      ? ` · last change: ${[l.added.length ? `<b>${l.added.length} new</b> (${h(l.added.slice(0, 6).join(', '))}${l.added.length > 6 ? '…' : ''})` : '', l.changed.length ? `<b>${l.changed.length} updated</b> (${h(l.changed.slice(0, 6).join(', '))}${l.changed.length > 6 ? '…' : ''})` : '', l.left.length ? `<b>${l.left.length} left the list</b> (${h(l.left.slice(0, 6).join(', '))}${l.left.length > 6 ? '…' : ''}: dispatched, cancelled or waiting for approval again)` : ''].filter(Boolean).join(', ')}` : '';
     const status = appState.busy ? 'Loading from the sales app…'
       : appState.err ? `<span style="color:var(--red)">⚠ ${h(appState.err)}</span>`
       : isApp() ? `Live from the sales app · ${orders.length} pending order(s) · checked ${h(when(appState.checkedAt))}${ch}${lastExport ? ' · <b>paused until you press “Imported OK”</b>' : ' · updates within a few seconds'}`
       : orders.length ? `The Excel <b>${h(fileName)}</b> is open. Press the button to work from the sales app instead.` : 'Press the button to load the pending orders.';
-    const wait = isApp() ? orders.filter((o) => o.app && o.app.approval === 'PENDING').length : 0;
+    const held = (appState.waiting || []).map((c) => Object.assign({ c }, cancelInfo(c))).filter((x) => x.state !== 'none');   // in Tally already, changed, not approved again yet
     const cx = (appState.cancelled || []).map((c) => Object.assign({ c }, cancelInfo(c))).filter((x) => !appState.done[x.key] && x.state !== 'none');
     el.innerHTML = tip + `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Sales app link</b>
         <button class="btn sm" id="appGo">${isApp() ? 'Refresh now' : 'Load orders from the sales app'}</button>
         <span class="muted small">${status}</span></div>
-      ${wait ? `<div class="muted small" style="margin-top:4px">${wait} order(s) are still waiting for the admin's approval in the sales app (marked “waiting approval”). Untick them if they should not go to Tally yet.</div>` : ''}
+      <div class="muted small" style="margin-top:4px">Only orders the admin has <b>approved</b> come here. An order changed later comes back (as an update) once the admin approves it again.</div>
+      ${held.length ? `<div class="tallybox warnbox" style="margin-top:8px"><b>⏳ Changed in the sales app, waiting for the admin's approval again</b> (already in Tally: leave them, they show here as updates once approved):
+        ${held.map((x) => `<b>${h(x.c.no)}</b> · ${h(x.c.party)}`).join(', ')}</div>` : ''}
       ${cx.length ? `<div class="tallybox warnbox" style="margin-top:8px"><b>❌ Cancelled in the sales app — cancel these in Tally 1 too:</b>
         <ul style="margin:6px 0 0 18px;padding:0">${cx.map((x) => `<li><b>${h(x.c.no)}</b> · ${h(x.c.party)} · ${h(Core.tallyDate(Core.parseYmd(String(x.c.date).replace(/-/g, ''))))} — cancelled ${h(when(String(x.c.at).replace(' ', 'T')))}${x.c.by ? ' by ' + h(x.c.by) : ''}${x.c.reason ? ` (“${h(x.c.reason)}”)` : ''}
           <br><span class="small">${x.state === 'tally' ? `In Tally as <b>${h(x.vno)}</b>: open it in Tally (Day Book) and cancel it (Alt+X).` : x.state === 'done' ? 'Tally\'s list shows this number as cancelled ✓' : 'It was sent to Tally by this app: open it in Tally (Day Book) and cancel it (Alt+X).'}</span>
