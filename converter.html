@@ -2147,8 +2147,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       } else if (/\bC\s*[-.]?\s*GRADE\b/.test(name)) ln.item = 'C GRADE';
       else if (/\bY\s*[-.]?\s*GRADE\b/.test(name)) ln.item = 'Y GRADE FOAM';
       else if (/BONDED/.test(name) || (Number(ln.density) >= 80 && !/\bEPE\b/.test(name))) ln.item = 'BONDED';   // 80D and above is rebonded
-      else ln.item = u === 'KG' ? 'PU FOAM (KG)' : 'PU FOAM';
-      if (ln.item !== 'B.GRADE FOAM' && a.bq > 0 && a.bu === 'PCS') { ln.qty = a.bq; ln.unit = 'P'; }   // like the register: PU in pieces (bags × 800 or 400 ÷ mm)
+      else ln.item = u === 'KG' || a.kind === 'PUKG' ? 'PU FOAM (KG)' : 'PU FOAM';
+      if (a.kind === 'PUKG' && u === 'B') { ln.qty = r2a(a.qty * 30); ln.unit = 'KG'; ln.rate = r4a(a.rex / 30); ln.rateIncl = r4a(a.rin / 30); ln.extra = [a.qty + ' ' + a.unit + ' (≈30 kg a bag)', a.details].filter(Boolean).join(' · '); }   // rate per kg: 30 kg a bag
+      if (ln.item !== 'B.GRADE FOAM' && a.kind !== 'PUKG' && a.bq > 0 && a.bu === 'PCS') { ln.qty = a.bq; ln.unit = 'P'; }   // like the register: PU in pieces (bags × 800 or 400 ÷ mm)
     } else if (cat === 'MATTRESS') { ln.tab = 'MATTRESS & COVER'; ln.item = 'MATTRESS'; ln.extra = x.quilt || a.details || null; }
     else if (cat === 'COVER') {
       ln.tab = 'MATTRESS & COVER'; ln.item = 'COVER'; ln.extra = x.quilt || a.details || null;
