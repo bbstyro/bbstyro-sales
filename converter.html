@@ -946,7 +946,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const gpar = {}; const rg = /<GROUP NAME="([^"]*)"[^>]*>([\s\S]*?)<\/GROUP>/g;
     while ((m = rg.exec(text))) { const p = m[2].match(/<PARENT>([^<]*)<\/PARENT>/); gpar[un(m[1]).trim()] = p ? un(p[1]).trim() : ''; }
     const chain = (g) => { const out = []; let i = 0; while (g && i++ < 25) { out.push(g); g = gpar[g]; } return out; };
-    const reg = [], unreg = [], phones = {}, lstate = {};
+    const reg = [], unreg = [], phones = {}, lstate = {}, pinfo = {};
     const rl = /<LEDGER NAME="([^"]*)"[^>]*>([\s\S]*?)<\/LEDGER>/g;
     const tg = (b, n) => { const x = b.match(new RegExp('<' + n + '>([^<]*)</' + n + '>')); return x ? un(x[1]).trim() : ''; };
     while ((m = rl.exec(text))) {
@@ -957,9 +957,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (ch.some((g) => /UNREG/i.test(g))) isReg = false; else if (ch.some((g) => /REGIST/i.test(g))) isReg = true;
       (isReg ? reg : unreg).push(name);
       const st = tg(b, 'LEDSTATENAME') || tg(b, 'STATE') || tg(b, 'STATENAME'); if (st) lstate[name] = st;
+      // for the sales app's party list: GSTIN, state, address, PIN and phone
+      const al = b.match(/<ADDRESS\.LIST[^>]*>([\s\S]*?)<\/ADDRESS\.LIST>/);
+      const addr = al ? [...al[1].matchAll(/<ADDRESS>([^<]*)<\/ADDRESS>/g)].map((x) => un(x[1]).trim()).filter(Boolean).join(', ') : '';
+      const gx = gstin || (b.match(/<LEDGSTREGDETAILS\.LIST>[\s\S]*?<GSTIN>([^<]*)<\/GSTIN>/) || [])[1] || '';
+      const ph = [tg(b, 'LEDGERMOBILE'), tg(b, 'LEDGERPHONE')].join(',').split(/[\/,;]+/).map((x) => x.replace(/\D/g, '').slice(-10)).filter((x) => x.length === 10)[0] || '';
+      pinfo[name] = { gstin: un(gx).trim(), state: st, address: addr, pin: tg(b, 'PINCODE'), phone: ph, reg: isReg };
       [tg(b, 'LEDGERMOBILE'), tg(b, 'LEDGERPHONE')].join(',').split(/[\/,;]+/).forEach((ph) => { const d = ph.replace(/\D/g, '').slice(-10); if (d.length === 10) phones[d] = name; });
     }
-    return { items, sz, grp, reg, unreg, phones, lstate };
+    return { items, sz, grp, reg, unreg, phones, lstate, pinfo };
   }
   // ---------- what Tally already has: its own sales-order export (Day Book / Sales Orders Book, Alt+E XML) ----------
   // order number as a match key: S-31 = S31 = s 31, 064 = 64
@@ -1770,7 +1776,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     document.querySelectorAll('[data-made]').forEach((b) => b.addEventListener('click', async () => {
       const [cat, name] = [b.dataset.cat, b.dataset.made];
       if (cat === 'newi') setMem('madei', name, { manual: true, at: new Date().toISOString() });
-      if ((await ask(cat === 'pext' ? `Is "${name}" in Tally with exactly this spelling (same dots and spaces)?` : `Has "${name}" been created in Tally with exactly this name?`))) { setMem(cat, name, null); render(); }
+      if ((await ask(cat === 'pext' ? `Is "${name}" in Tally with exactly this spelling (same dots and spaces)?` : `Has "${name}" been created in Tally with exactly this name?`))) {
+        setMem(cat, name, null); render();
+        if (cat === 'newi') madeToApp([{ name, parent: (mem.igrp || {})[name] || '', sz: null }]);   // made in Tally by hand: the apps get it too
+      }
     }));
     document.querySelectorAll('input[name^="q"]').forEach((r) => r.addEventListener('change', () => { const t = $('#' + r.name + '_t'); if (t) t.value = ''; }));
     document.querySelectorAll('.inc').forEach((cb) => cb.addEventListener('change', () => { include[cb.dataset.k] = cb.checked; render(); }));
@@ -2026,7 +2035,17 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     lastExport.list.forEach((x) => { if (mem.lost[x.key]) setMem('lost', x.key, null); setMem('rec', x.key, { mode: x.mode, hash: x.hash, src: x.src, snap: x.snap, lines: x.lines, total: x.total, sentAt: now, file: lastExport.name });
       if (mem.force[x.key]) setMem('force', x.key, null); });
+    const made = (lastExport.items || []).filter((m) => m.action !== 'Alter');
     lastExport = null; fewerOk = {}; M = buildM(); recompute();
+    if (made.length) madeToApp(made.map((m) => ({ name: m.name, parent: m.group || (m.spec ? Core.SIZE_SPEC[m.spec].parent : ''), sz: m.L && m.spec ? [+m.L, +m.W, +m.mm] : null })));
+  }
+  // stock items this converter created in Tally (with the import) → the sales app and admin get them too
+  async function madeToApp(list) {
+    if (!list.length) return;
+    if (!appOn()) { say(`${list.length} new stock item(s) are in Tally now. To give them to the sales app and admin too, set the sales app link in Settings (Admin app → Settings → PI converter link).`); return; }
+    const r = { grp: {}, sz: {} }; list.forEach((x) => { if (x.parent) r.grp[x.name] = x.parent; if (x.sz) r.sz[x.name] = x.sz; });
+    const msg = await pushItems(list.map((x) => x.name), '', r, false);
+    if (/new item\(s\) added|could not be sent/.test(msg)) say(msg);
   }
 
   // ---------------- Tally check upload ----------------
@@ -2127,7 +2146,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (u === 'B') { ln.qty = r2a(a.qty * 36); ln.unit = 'KG'; ln.rate = r4a(a.rex / 36); ln.rateIncl = r4a(a.rin / 36); ln.extra = [a.qty + ' ' + a.unit, a.details].filter(Boolean).join(' · '); }
       } else if (/\bC\s*[-.]?\s*GRADE\b/.test(name)) ln.item = 'C GRADE';
       else if (/\bY\s*[-.]?\s*GRADE\b/.test(name)) ln.item = 'Y GRADE FOAM';
-      else if (/BONDED/.test(name)) ln.item = 'BONDED';
+      else if (/BONDED/.test(name) || (Number(ln.density) >= 80 && !/\bEPE\b/.test(name))) ln.item = 'BONDED';   // 80D and above is rebonded
       else ln.item = u === 'KG' ? 'PU FOAM (KG)' : 'PU FOAM';
       if (ln.item !== 'B.GRADE FOAM' && a.bq > 0 && a.bu === 'PCS') { ln.qty = a.bq; ln.unit = 'P'; }   // like the register: PU in pieces (bags × 800 or 400 ÷ mm)
     } else if (cat === 'MATTRESS') { ln.tab = 'MATTRESS & COVER'; ln.item = 'MATTRESS'; ln.extra = x.quilt || a.details || null; }
@@ -2153,7 +2172,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ln.mm = x.mm || (name.match(/\b(\d+(?:\.\d+)?)\s*(?:MM|"|'')/) || [])[0] || null;
       ln.size = x.size || (a.mtr ? a.mtr + 'M' : null);
       if (a.kind === 'PVCROLL' && u === 'R') ln.rate = r4a(a.rex / 35);              // the register's PVC rate is per kg (35 kg a roll)
-    } else { ln.tab = cat === 'FABRIC' ? 'FABRIC' : 'OTHER'; ln.item = Core.norm(a.item); ln.L = null; ln.W = null; ln.mm = x.mm || null; }
+    } else {
+      ln.tab = cat === 'FABRIC' ? 'FABRIC' : 'OTHER'; ln.item = Core.norm(a.item); ln.L = null; ln.W = null; ln.mm = x.mm || null;
+      // cloth by the roll: billed in metres (rolls × 150 m) at the rate per metre
+      if (a.bu === 'MTR' && a.bq > 0) { ln.extra = [a.qty + ' ' + a.unit, a.details].filter(Boolean).join(' · '); ln.qty = a.bq; ln.unit = 'MTR'; }
+    }
     ln.item = Core.norm(ln.item);
     return ln;
   }
@@ -2334,15 +2357,54 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     return out;
   }
-  async function pushItems(names, xml, r) {
+  // the stock list from Tally → the sales app's product list: new items are added, a missing size / HSN filled in,
+  // and items the salespeople still see that are NOT in Tally can be hidden (after asking), so the AI only picks Tally items
+  async function pushItems(names, xml, r, full) {
+    const call = async (body) => {
+      const res = await fetch(settings.appUrl || APP_URL0, { method: 'POST', body: JSON.stringify(Object.assign({ key: settings.appKey }, body)) });
+      const j = await res.json(); if (!j.ok) throw new Error(j.error || 'no answer'); return j;
+    };
     try {
-      const items = names.slice(0, 500).map((n) => itemInfo(xml, r, n));
-      const res = await fetch(settings.appUrl || APP_URL0, { method: 'POST', body: JSON.stringify({ action: 'converterAddItems', key: settings.appKey, items }) });
+      const items = names.slice(0, 5000).map((n) => itemInfo(xml, r, n));
+      const j = await call({ action: 'converterAddItems', items, full: !!full });
+      const out = [];
+      out.push(j.added.length
+        ? `Sales app: ${j.added.length} new item(s) added to the product list, so salespeople and the AI can choose them now:\n${j.added.slice(0, 15).join('\n')}${j.added.length > 15 ? `\n… and ${j.added.length - 15} more` : ''}`
+        : 'Sales app: no new items — every stock item here is already in its product list.');
+      if (j.filled) out.push(`Sales app: size / HSN filled in for ${j.filled} item(s) that had none.`);
+      if (j.back && j.back.length) out.push(`Sales app: ${j.back.length} item(s) hidden earlier are in Tally again and shown again.`);
+      const keep = new Set(settings.keepItems || []);
+      const off = (j.notInTally || []).filter((x) => !keep.has(Core.norm(x.item)));
+      if (off.length) {
+        const part = off.length > 0.5 * (j.active || off.length);
+        const yes = await ask(`${off.length} item(s) in the sales app are NOT in this Tally stock list, e.g.:\n\n${off.slice(0, 12).map((x) => '• ' + x.item).join('\n')}${off.length > 12 ? `\n… and ${off.length - 12} more` : ''}\n\n` +
+          (part ? '⚠ That is more than half of the app\'s items — check that this file is the FULL stock list (Alt+E → Masters → Stock Items), not one group.\n\n' : '') +
+          'Hide them from the salespeople and the AI, so only Tally\'s stock items are used?\n(Hidden, not deleted: Admin → Products → open the item → "Show in Sales app" brings one back.)');
+        if (yes) {
+          const h = await call({ action: 'converterHideItems', codes: off.map((x) => x.code) });
+          out.push(`Sales app: ${h.hidden} item(s) not in Tally hidden. Salespeople and the AI now see only Tally's stock items.`);
+        } else {
+          settings.keepItems = [...keep, ...off.map((x) => Core.norm(x.item))].slice(-5000); lsSet(LS.settings, settings);
+          out.push(`Sales app: ${off.length} item(s) not in Tally kept (you will not be asked about them again).`);
+        }
+      }
+      return out.join('\n');
+    } catch (e) { return 'Sales app: the stock items could not be sent to its product list (' + e.message + '). Upload the stock list again later.'; }
+  }
+  // Tally's customers → the admin's party list: new parties added (without a salesperson), a missing GSTIN / state / address / phone filled in
+  async function pushParties(names, r, cat) {
+    try {
+      const info = (r && r.pinfo) || {};
+      const parties = names.slice(0, 10000).map((n) => Object.assign({ name: n, state: (r && r.lstate[n]) || '' }, info[n] || {}, { reg: cat === 'reg' ? true : cat === 'unreg' ? false : (info[n] || {}).reg }));
+      const res = await fetch(settings.appUrl || APP_URL0, { method: 'POST', body: JSON.stringify({ action: 'converterAddParties', key: settings.appKey, parties }) });
       const j = await res.json(); if (!j.ok) throw new Error(j.error || 'no answer');
-      return j.added.length
-        ? `Sales app: ${j.added.length} new item(s) added to the product list, so salespeople can choose them now:\n${j.added.slice(0, 15).join('\n')}${j.added.length > 15 ? `\n… and ${j.added.length - 15} more` : ''}`
-        : 'Sales app: these new items were already in its product list. Nothing added.';
-    } catch (e) { return 'Sales app: the new items could not be added to its product list (' + e.message + '). Upload the stock list again later.'; }
+      return (j.added.length
+        ? `Admin app: ${j.added.length} new part${j.added.length === 1 ? 'y' : 'ies'} added to the party list (no salesperson yet — in Admin → Parties choose "Not linked" and give each one its salesperson):\n${j.added.slice(0, 15).join('\n')}${j.added.length > 15 ? `\n… and ${j.added.length - 15} more` : ''}`
+        : 'Admin app: no new parties — every party here is already in its party list.') +
+        (j.filled ? `\nAdmin app: GSTIN / state / address / phone filled in for ${j.filled} part${j.filled === 1 ? 'y' : 'ies'} that had none.` : '') +
+        ((j.separate || []).length ? `\nAdmin app: ${j.separate.length} part${j.separate.length === 1 ? 'y has' : 'ies have'} the same name as one in the app but a different GSTIN / place — kept as separate parties (not combined): ${j.separate.slice(0, 8).join(', ')}${j.separate.length > 8 ? ' …' : ''}` : '') +
+        ((j.check || []).length ? `\nAdmin app: ${j.check.length} name(s) belong to more than one party in the app, so nothing was filled in for them — check them in Admin → Parties: ${j.check.slice(0, 8).join(', ')}${j.check.length > 8 ? ' …' : ''}` : '');
+    } catch (e) { return 'Admin app: the parties could not be sent (' + e.message + '). Upload the party list again later.'; }
   }
   async function loadList(cat, f) { // cat: 'reg' | 'unreg' | 'items' | 'all' (every customer ledger)
     try {
@@ -2374,7 +2436,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (r) { extraMasters.sz = Object.assign({}, extraMasters.sz || {}, r.sz); extraMasters.grp = Object.assign({}, extraMasters.grp || {}, r.grp); }
         msg = `Loaded ${names.length} stock items (${names.filter((n) => !before.has(n)).length} new)` + (r ? `, ${Object.keys(r.sz).length} with sizes.` : '.');
         const fresh = names.filter((n) => !before.has(n));
-        if (fresh.length && appOn()) msg += '\n\n' + await pushItems(fresh, /\.xml$/i.test(f.name) ? decodeXml(b) : '', r);
+        if (appOn()) msg += '\n\n' + await pushItems(names, /\.xml$/i.test(f.name) ? decodeXml(b) : '', r, true);   // every upload: the app's list follows Tally
+        else msg += '\n\nSales app: NOT updated — the sales app link is not set here. Open the converter from the admin app (Orders → PI converter ↗), or paste the key in Settings → Sales app link, then upload the stock list again.';
         if (r) { const a = Core.missingSizes(r); extraMasters.sizeMissing = a.fix; extraMasters.sizeNoName = a.noName; extraMasters.sizeAuditAt = new Date().toISOString(); extraMasters.sizeFixDone = null;
           if (a.fix.length) msg += `\n\n${a.fix.length} foam / sheet item(s) in Tally have no size. The app is now downloading Tally_ItemSizes_….xml to fill them in: import it in Tally with Alt+O → Import → Masters, "Modify with New Data".`;
           else msg += '\n\nEvery foam / sheet item in Tally has its size. Nothing to fill in.';
@@ -2404,6 +2467,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       extraMasters[cat + 'At'] = new Date().toISOString(); extraMasters.at = extraMasters[cat + 'At'];
       lsSet(LS.masters, extraMasters); M = buildM(); fillLists();
       const found = reconcileNew(); recompute(); listStatus();
+      if (cat !== 'items') msg += '\n\n' + (appOn() ? await pushParties(names, r, cat)   // every party upload: the admin's party list follows Tally
+        : 'Admin app: NOT updated — the sales app link is not set here. Open the converter from the admin app (Orders → PI converter ↗), or paste the key in Settings → Sales app link, then upload the list again.');
       await say(msg + (found.length ? `\n\nThese names taken as "new" are already in Tally, so they will NOT be created again:\n${found.join('\n')}` : ''));
       if (cat === 'items' && r && (extraMasters.sizeMissing || []).length) await downloadSizeFix();
     } catch (e) { say('Could not read: ' + e.message); }
